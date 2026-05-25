@@ -1,0 +1,7 @@
+ID,Name,Marks
+S101,Priya,86.3
+S102,Rahul,75.0
+S103,Anita,92.0
+S104,Kiran,58.0
+S105,Sneha,66.3
+S106,Rahul S,95.0
