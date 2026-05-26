@@ -13,19 +13,38 @@ st.caption("Dayananda Sagar College of Engineering")
 RECORDS_FILE = "student_records.txt"
 CSV_FILE = "student_data.csv"
 
+def parse_numeric(value, default=0):
+    if value is None or value == "":
+        return default
+    try:
+        if "." in value:
+            return float(value)
+        return int(value)
+    except Exception:
+        try:
+            return float(value)
+        except Exception:
+            return default
+
+
 def save_data():
     # Persist students as CSV (primary storage)
     try:
         students = st.session_state.get("students", [])
         if students:
+            fieldset = set()
+            for s in students:
+                fieldset.update(s.keys())
+            fieldnames = [k for k in ["id", "name", "age"] if k in fieldset] + \
+                sorted([k for k in fieldset if k not in {"id", "name", "age"}])
             with open(CSV_FILE, "w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=["id", "name", "age", "math", "science", "english"])
+                writer = csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
                 for s in students:
-                    row = {k: s.get(k, "") for k in ["id", "name", "age", "math", "science", "english"]}
-                    writer.writerow(row)
+                    writer.writerow({k: s.get(k, "") for k in fieldnames})
     except Exception as e:
         st.warning(f"Failed to export CSV: {e}")
+
 
 def load_data():
     # Load students from CSV if available
@@ -35,19 +54,15 @@ def load_data():
             with open(CSV_FILE, "r", newline="", encoding="utf-8") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
-                    # convert numeric fields
-                    try:
-                        row_parsed = {
-                            "id": row.get("id", ""),
-                            "name": row.get("name", ""),
-                            "age": int(row.get("age")) if row.get("age") else None,
-                            "math": float(row.get("math")) if row.get("math") else 0,
-                            "science": float(row.get("science")) if row.get("science") else 0,
-                            "english": float(row.get("english")) if row.get("english") else 0,
-                        }
-                    except Exception:
-                        row_parsed = {k: row.get(k, "") for k in row}
-                    students.append(row_parsed)
+                    parsed = {}
+                    for key, val in row.items():
+                        if key in {"id", "name"}:
+                            parsed[key] = val or ""
+                        elif key == "age":
+                            parsed[key] = parse_numeric(val, default=None)
+                        else:
+                            parsed[key] = parse_numeric(val, default=0)
+                    students.append(parsed)
             if students:
                 st.session_state.students = students
         except Exception as e:
@@ -154,33 +169,47 @@ if lab == "🏠 Home":
 # ══════════════════════════════════════════════════════════════════════
 elif lab == "Lab 1 – Registration":
     st.subheader("Lab 1 – Student Registration & Grade Evaluation")
-    st.info("Enter student details to register and evaluate grade using if-elif-else.")
+    st.info("Enter student details to register and evaluate grade using dynamic subjects.")
 
+    subjects = get_subjects()
     with st.form("reg_form"):
         name  = st.text_input("Student Name")
         age   = st.number_input("Age", min_value=15, max_value=40, value=18)
-        score = st.number_input("Exam Score (0–100)", min_value=0.0, max_value=100.0, step=0.5)
+        if subjects:
+            st.write("Enter scores for existing subjects:")
+            scores = {}
+            for sub in subjects:
+                scores[sub] = st.number_input(f"{sub.title()} Score", min_value=0.0, max_value=100.0, step=0.5, value=0.0, key=f"score_{sub}")
+        else:
+            scores = {}
+        new_subject = st.text_input("New subject name (optional)")
+        new_subject_score = st.number_input("New subject score", min_value=0.0, max_value=100.0, step=0.5, value=0.0)
         submitted = st.form_submit_button("Register Student")
 
     if submitted:
         if not name.strip():
             st.error("Name cannot be empty.")
         else:
-            grade, remark = get_grade(score)
+            grade = 0
+            remark = ""
             sid = f"S{100 + len(st.session_state.students) + 1}"
-            # assign the entered score to all known subjects
-            subjects = get_subjects()
-            if not subjects:
-                subjects = ["subject1"]
             new_student = {"id": sid, "name": name.strip(), "age": age}
-            for sub in subjects:
-                new_student[sub] = score
+            for sub, score_val in scores.items():
+                new_student[sub] = score_val
+            if new_subject.strip():
+                new_subject_key = new_subject.strip().lower().replace(" ", "_")
+                new_student[new_subject_key] = new_subject_score
+                scores[new_subject_key] = new_subject_score
+            if not any(k not in {"id", "name", "age"} for k in new_student):
+                new_student["subject1"] = new_subject_score
+                scores["subject1"] = new_subject_score
+            avg = round(sum(scores.values()) / len(scores) if scores else 0, 1)
+            grade, remark = get_grade(avg)
             st.session_state.students.append(new_student)
-            # persist
             save_data()
             st.success(f"✅ Registered **{name}** with ID **{sid}**")
             col1, col2, col3 = st.columns(3)
-            col1.metric("Score", score)
+            col1.metric("Avg Score", avg)
             col2.metric("Grade", grade)
             col3.metric("Remark", remark)
 
@@ -391,7 +420,7 @@ elif lab == "Lab 5 – Fee Calculator":
         st.dataframe(pd.DataFrame(st.session_state.fee_records), use_container_width=True)
 
 # ══════════════════════════════════════════════════════════════════════
-# LAB 6 – FILE HANDLING
+# LAB 6 – FILE HANDLING 
 # ══════════════════════════════════════════════════════════════════════
 elif lab == "Lab 6 – File Handling":
     st.subheader("Lab 6 – File Handling for Academic Records")
@@ -403,7 +432,8 @@ elif lab == "Lab 6 – File Handling":
         records = []
         records.append("ID,Name,Marks")
         for s in st.session_state.students:
-            avg = round((s["math"] + s["science"] + s["english"]) / 3, 1)
+            subjects = get_subjects()
+            avg = round(avg_score(s), 1)
             records.append(f"{s['id']},{s['name']},{avg}")
         st.session_state.file_records = records
         # write a physical file and persist session
